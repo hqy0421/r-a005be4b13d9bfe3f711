@@ -32,6 +32,28 @@ function inspectIndex(row, issues) {
   }
 }
 
+function inspectRegion(row, result) {
+  const { issues } = result;
+  const region = row.region;
+  if (!record(region)) {
+    issues.push(issue("region-record", "region"));
+    return;
+  }
+  const extra = fieldsOutside(region, ["x", "y", "width", "height"]);
+  if (extra.length) {
+    issues.push(issue("region-field", "region", extra[0]));
+    return;
+  }
+  const { x, y, width, height } = region;
+  const offset = value => Number.isSafeInteger(value) && value >= 0 && value <= LIMITS.side;
+  const span = value => Number.isSafeInteger(value) && value >= 1 && value <= LIMITS.side;
+  if (!offset(x) || !offset(y) || !span(width) || !span(height)) {
+    issues.push(issue("region-extent", "region"));
+    return;
+  }
+  result.region = { x, y, width, height };
+}
+
 function inspectContent(row, shipment, payloadIndex, result) {
   const { issues } = result;
   if (!validKey(row.payload)) {
@@ -58,9 +80,17 @@ function inspectContent(row, shipment, payloadIndex, result) {
     issues.push(issue(content.problem, "value", content.row ?? ""));
     return;
   }
-  result.measured = content.bytes;
-  if (content.bytes !== row.bytes) {
-    issues.push(issue("byte-mismatch", "bytes", content.bytes));
+  if (result.region) {
+    const { x, y, width, height } = result.region;
+    if (x + width > content.width || y + height > content.height) {
+      issues.push(issue("region-outside", "region",
+        x + "+" + width + "," + y + "+" + height + " of " + content.width + "x" + content.height));
+      return;
+    }
+  }
+  result.measured = result.region ? result.region.width * result.region.height * 4 : content.bytes;
+  if (result.measured !== row.bytes) {
+    issues.push(issue("byte-mismatch", "bytes", result.measured));
   }
   if (!issues.length) {
     result.content = content;
@@ -78,7 +108,8 @@ export function inspectEntry(shipment, position, entryIndex, payloadIndex) {
     issues,
     measured: null,
     payloadPosition: null,
-    content: null
+    content: null,
+    region: null
   };
   if (!record(row)) {
     issues.push(issue("entry-record", "entry"));
@@ -101,6 +132,9 @@ export function inspectEntry(shipment, position, entryIndex, payloadIndex) {
     allowed.push("items");
   } else {
     allowed.push("payload", "bytes");
+    if (row.kind === "image") {
+      allowed.push("region");
+    }
   }
   for (const field of fieldsOutside(row, allowed)) {
     issues.push(issue("entry-field", field));
@@ -111,6 +145,9 @@ export function inspectEntry(shipment, position, entryIndex, payloadIndex) {
     const limit = row.kind === "text" ? LIMITS.textBytes : LIMITS.imageBytes;
     if (!Number.isSafeInteger(row.bytes) || row.bytes <= 0 || row.bytes > limit) {
       issues.push(issue("declared-size", "bytes"));
+    }
+    if (row.kind === "image" && row.region !== undefined) {
+      inspectRegion(row, result);
     }
     inspectContent(row, shipment, payloadIndex, result);
   }

@@ -41,6 +41,7 @@ A UTF-8 JSON file has format `assetgate/1`, a package name, front doors (`roots`
 - A door declares its unique `id`, `title`, and starting `entry`. An index specifies an ordered list of entry IDs in `items`.
 - A text entry declares its payload name and measured UTF-8 byte length. Its named payload has encoding `utf8` and a string value.
 - An image entry declares its payload name and decoded RGBA length. Its named `raster` payload gives width, height, hex colors, and ordered rows of `[color index, run length]` pairs.
+- An image entry may declare a `region` (`x`, `y`, `width`, `height`) to lend only that rectangle of the plate; its declared length is the region's decoded size. Packing then delivers a cropped payload holding only those pixels, and a region that crosses the plate's edge isolates the entry so its doors cannot be packed.
 - The intake limit is 512 KiB. Text can be at most 8192 bytes, and the maximum image extent is 64 × 64. Envelope counts, reference depth, and total traversal steps are bounded too.
 - `assetgate-release/1` contains the closed intake bundle and its manifest. Handover recalculates the membership and measured length. It provides consistency checks for local handover. Workspace state lives in the current browser session.
 

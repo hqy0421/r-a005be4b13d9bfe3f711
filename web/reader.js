@@ -68,11 +68,16 @@ function imageView(data) {
   paint(canvas, data);
   const frame = element("div", "image-frame");
   frame.append(canvas);
-  fragment.append(frame, facts([
+  const details = [
     ["Dimensions", data.width + " × " + data.height],
     ["Decoded size", bytes(data.measured)],
     ["Encoded runs", data.runs]
-  ]));
+  ];
+  if (data.region) {
+    details.push(["Lent region", data.region.x + "," + data.region.y + " · " +
+      data.region.width + " × " + data.region.height]);
+  }
+  fragment.append(frame, facts(details));
   const colors = data.palette.map(item => {
     const swatch = element("span", "swatch");
     const chip = element("i");

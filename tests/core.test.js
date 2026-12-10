@@ -8,6 +8,7 @@ import { rasterInspection, rasterPixels } from "../intake/raster.js";
 import { receiveRelease } from "../distribution/receipt.js";
 import { ReceivingDesk } from "../workbench/desk.js";
 import { traceWindow } from "../review/reader.js";
+import { regionDocument } from "./region-fixture.js";
 
 const example = readFileSync(new URL("../samples/lakeside.json", import.meta.url), "utf8");
 const newDocument = () => JSON.parse(example);
@@ -189,4 +190,138 @@ test("work queue supports paging, search and a distinct payload disposition", ()
   desk.inventory.set("term", "draft byte-mismatch");
   assert.deepEqual(desk.inventory.result(desk.queue).items.map(row => row.id), ["wrong-size"]);
   assert.equal(desk.packing().find(row => row.name === "unclaimed-copy").disposition, "unclaimed");
+});
+
+test("packing a lent region delivers only the cropped piece", () => {
+  const desk = open(regionDocument());
+  assert.equal(desk.summary().readyCount, 2);
+  assert.equal(desk.review.roots.get("left").closure.byteLength, 24);
+  desk.select("left", true);
+  const raw = JSON.parse(desk.dispatch());
+  assert.deepEqual(raw.manifest.entries, ["left-door", "left-tile"]);
+  assert.deepEqual(raw.manifest.payloads, ["tile-pixels.crop-0-0-2x3"]);
+  assert.equal(raw.manifest.decodedBytes, 24);
+  const entry = raw.bundle.entries.find(row => row.id === "left-tile");
+  assert.equal(entry.payload, "tile-pixels.crop-0-0-2x3");
+  assert.equal("region" in entry, false);
+  const [payload] = raw.bundle.payloads;
+  assert.equal(payload.value.width, 2);
+  assert.equal(payload.value.height, 3);
+  assert.deepEqual(payload.value.palette, ["#214c43", "#92ab9a"]);
+  assert.deepEqual(payload.value.rows, [[[0, 2]], [[0, 1], [1, 1]], [[1, 2]]]);
+  desk.receiptReader.go("left", "root.1");
+  const reading = desk.receiptReader.open();
+  assert.equal(reading.width, 2);
+  assert.equal(reading.height, 3);
+  assert.deepEqual([...reading.pixels], [
+    33, 76, 67, 255, 33, 76, 67, 255,
+    33, 76, 67, 255, 146, 171, 154, 255,
+    146, 171, 154, 255, 146, 171, 154, 255
+  ]);
+  assert.equal(desk.catalog.shipment.payloads[0].value.width, 4);
+  assert.deepEqual(desk.catalog.shipment.entries[1].region, { x: 0, y: 0, width: 2, height: 3 });
+});
+
+test("two positions lending different regions of one plate each read their own piece", () => {
+  const desk = open(regionDocument());
+  desk.select("left", true);
+  desk.select("right", true);
+  const raw = JSON.parse(desk.dispatch());
+  assert.deepEqual(raw.manifest.payloads, ["tile-pixels.crop-0-0-2x3", "tile-pixels.crop-2-0-2x3"]);
+  assert.equal(raw.manifest.decodedBytes, 48);
+  assert.ok(raw.bundle.payloads.every(payload => payload.name !== "tile-pixels"));
+  assert.equal(raw.bundle.entries.find(row => row.id === "right-tile").payload,
+    "tile-pixels.crop-2-0-2x3");
+  desk.receiptReader.go("left", "root.1");
+  const left = desk.receiptReader.open();
+  desk.receiptReader.go("right", "root.1");
+  const right = desk.receiptReader.open();
+  assert.deepEqual([...left.pixels.slice(0, 8)], [33, 76, 67, 255, 33, 76, 67, 255]);
+  assert.deepEqual([...right.pixels.slice(0, 8)], [228, 200, 117, 255, 228, 200, 117, 255]);
+  assert.deepEqual([...right.pixels.slice(8, 12)], [146, 171, 154, 255]);
+  assert.equal(left.width, 2);
+  assert.equal(right.width, 2);
+  assert.deepEqual(right.palette.map(item => item.color), ["#e4c875", "#92ab9a"]);
+});
+
+test("a full lending and a cropped lending of one plate travel as separate payloads", () => {
+  const data = regionDocument();
+  data.roots.push({ id: "whole", title: "Whole plate", entry: "whole-door" });
+  data.entries.push(
+    { id: "whole-door", title: "Whole lending", kind: "index", items: ["whole-tile"] },
+    { id: "whole-tile", title: "Whole tile", kind: "image", payload: "tile-pixels", bytes: 48 }
+  );
+  const desk = open(data);
+  desk.select("left", true);
+  desk.select("whole", true);
+  const raw = JSON.parse(desk.dispatch());
+  assert.deepEqual(raw.manifest.payloads, ["tile-pixels", "tile-pixels.crop-0-0-2x3"]);
+  assert.equal(raw.manifest.decodedBytes, 72);
+  assert.equal(raw.bundle.entries.find(row => row.id === "whole-tile").payload, "tile-pixels");
+  desk.receiptReader.go("whole", "root.1");
+  assert.equal(desk.receiptReader.open().width, 4);
+  desk.receiptReader.go("left", "root.1");
+  assert.equal(desk.receiptReader.open().width, 2);
+});
+
+test("a region crossing the plate edge isolates the entry and stops its door from packing", () => {
+  const data = regionDocument();
+  data.entries[1].region = { x: 3, y: 0, width: 2, height: 3 };
+  const desk = open(data);
+  const check = desk.catalog.locate("left-tile").check;
+  assert.deepEqual(check.issues.map(item => item.code), ["region-outside"]);
+  assert.equal(desk.review.roots.get("left").closure.ready, false);
+  assert.equal(desk.review.roots.get("right").closure.ready, true);
+  assert.deepEqual(desk.incidents().map(item => item.code), ["region-outside"]);
+  desk.select("left", true);
+  assert.equal(desk.plan().ready, false);
+  assert.deepEqual(desk.plan().refused.map(item => item.code), ["region-outside"]);
+  assert.throws(() => desk.dispatch(), /Packing stopped: left/u);
+  const solo = open(regionDocument());
+  solo.select("right", true);
+  const raw = JSON.parse(solo.dispatch());
+  assert.deepEqual(raw.manifest.payloads, ["tile-pixels.crop-2-0-2x3"]);
+});
+
+test("region declarations face intake validation", () => {
+  const sized = regionDocument();
+  sized.entries[1].bytes = 48;
+  assert.deepEqual(open(sized).catalog.locate("left-tile").check.issues.map(item => item.code),
+    ["byte-mismatch"]);
+  const onText = newDocument();
+  onText.entries[1].region = { x: 0, y: 0, width: 1, height: 1 };
+  assert.deepEqual(open(onText).catalog.locate("welcome").check.issues.map(item => item.code),
+    ["entry-field"]);
+  const extra = regionDocument();
+  extra.entries[1].region.label = "left";
+  extra.entries[1].bytes = 48;
+  assert.deepEqual(open(extra).catalog.locate("left-tile").check.issues.map(item => item.code),
+    ["region-field"]);
+  const broken = regionDocument();
+  broken.entries[1].region = { x: 0, y: 0, width: 2.5, height: 3 };
+  broken.entries[1].bytes = 48;
+  assert.deepEqual(open(broken).catalog.locate("left-tile").check.issues.map(item => item.code),
+    ["region-extent"]);
+});
+
+test("the delivered crop compares clean against the unchanged workspace", () => {
+  const desk = open(regionDocument());
+  desk.select("left", true);
+  desk.dispatch();
+  assert.deepEqual(desk.handover().comparison.roots, [{ id: "left", state: "matches", changed: [] }]);
+  const revised = regionDocument();
+  revised.entries[1].region = { x: 0, y: 0, width: 1, height: 3 };
+  revised.entries[1].bytes = 12;
+  desk.open(JSON.stringify(revised));
+  assert.deepEqual(desk.handover().comparison.roots,
+    [{ id: "left", state: "changed", changed: ["left-tile"] }]);
+});
+
+test("the source reader keeps the whole plate and notes the lent region", () => {
+  const desk = open(regionDocument());
+  desk.setCursor("left", "root.1");
+  const reading = desk.reader();
+  assert.equal(reading.width, 4);
+  assert.equal(reading.measured, 24);
+  assert.deepEqual(reading.region, { x: 0, y: 0, width: 2, height: 3 });
 });

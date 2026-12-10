@@ -1,6 +1,14 @@
+export function deliveryKey(payloadPosition, region) {
+  if (!region) {
+    return String(payloadPosition);
+  }
+  return [payloadPosition, region.x, region.y, region.width, region.height].join("@");
+}
+
 export function collectClosure(catalog, trace) {
   const entries = new Set();
   const payloads = new Set();
+  const delivered = new Set();
   const failures = [];
   const counts = { text: 0, image: 0, index: 0 };
   let byteLength = 0;
@@ -21,9 +29,13 @@ export function collectClosure(catalog, trace) {
     entries.add(visit.position);
     counts[visit.kind] += 1;
     const check = catalog.inspections[visit.position];
-    if (check.payloadPosition !== null && !payloads.has(check.payloadPosition)) {
+    if (check.payloadPosition !== null) {
       payloads.add(check.payloadPosition);
-      byteLength += check.measured;
+      const key = deliveryKey(check.payloadPosition, check.region);
+      if (!delivered.has(key)) {
+        delivered.add(key);
+        byteLength += check.measured;
+      }
     }
   }
   return {

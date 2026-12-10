@@ -53,6 +53,7 @@ export function readPosition(catalog, assessment, key, page = 0) {
     width: entry.content.width,
     height: entry.content.height,
     runs: entry.content.runs,
+    region: entry.region,
     palette: paletteUsage(entry.content),
     pixels: rasterPixels(entry.content)
   };

@@ -1,10 +1,10 @@
-import { explainSharing } from "../topology/closure.js";
+import { deliveryKey, explainSharing } from "../topology/closure.js";
 
 export function planRelease(catalog, review, selected) {
   const chosen = [...new Set(selected)];
   const refused = [];
   const entries = new Set();
-  const payloads = new Set();
+  const deliveries = new Map();
   const roots = [];
   const allocations = [];
   let bytes = 0;
@@ -37,10 +37,18 @@ export function planRelease(catalog, review, selected) {
         newEntries.push(position);
       }
       const check = catalog.inspections[position];
-      if (check.payloadPosition === null || payloads.has(check.payloadPosition)) {
+      if (check.payloadPosition === null) {
         continue;
       }
-      payloads.add(check.payloadPosition);
+      const key = deliveryKey(check.payloadPosition, check.region);
+      if (deliveries.has(key)) {
+        continue;
+      }
+      deliveries.set(key, {
+        position: check.payloadPosition,
+        region: check.region,
+        bytes: check.measured
+      });
       newPayloads.push(check.payloadPosition);
       additionalBytes += check.measured;
     }
@@ -54,13 +62,15 @@ export function planRelease(catalog, review, selected) {
     });
     roots.push(trace.root.id);
   }
+  const delivered = [...deliveries.values()];
   return {
     ready: chosen.length > 0 && !refused.length,
     chosen,
     roots,
     refused,
     entries: [...entries].sort((a, b) => a - b),
-    payloads: [...payloads].sort((a, b) => a - b),
+    deliveries: delivered,
+    payloads: [...new Set(delivered.map(item => item.position))].sort((a, b) => a - b),
     bytes,
     allocations,
     sharing: explainSharing(catalog, review.roots, chosen)

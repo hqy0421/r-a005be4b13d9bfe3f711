@@ -91,7 +91,10 @@ export function detailPanel(app) {
     ["Condition", row.status],
     ["Declared payload", typeof declared?.payload === "string" ? declared.payload : null],
     ["Declared bytes", Number.isSafeInteger(declared?.bytes) ? bytes(declared.bytes) : null],
-    ["Measured bytes", bytes(row.measured)]
+    ["Measured bytes", bytes(row.measured)],
+    ["Lent region", declared?.region ?
+      declared.region.x + "," + declared.region.y + " · " +
+      declared.region.width + " × " + declared.region.height : null]
   ]));
   if (row.issues.length) {
     box.append(table(

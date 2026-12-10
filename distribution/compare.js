@@ -1,3 +1,5 @@
+import { cropRaster } from "../intake/raster.js";
+
 function sameSequence(left, right) {
   return Array.isArray(left) && Array.isArray(right) &&
     left.length === right.length && left.every((value, index) => value === right[index]);
@@ -42,11 +44,17 @@ function compareRow(oldItem, current) {
   } else {
     const before = oldItem.check.content.value;
     const after = current.check.content.value;
-    const equal = oldRow.kind === "text" ? before === after : rasterEqual(before, after);
+    let equal;
+    if (oldRow.kind === "text") {
+      equal = before === after;
+    } else {
+      const lent = current.check.region ? cropRaster(after, current.check.region) : after;
+      equal = rasterEqual(before, lent);
+    }
     if (!equal) {
       return "material changed";
     }
-    if (oldRow.payload !== newRow.payload) {
+    if (oldRow.payload !== newRow.payload && !current.check.region) {
       return "payload renamed";
     }
   }

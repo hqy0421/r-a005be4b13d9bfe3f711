@@ -70,6 +70,44 @@ export function rasterInspection(value) {
   };
 }
 
+function decodeGrid(value) {
+  return value.rows.map(row => {
+    const line = [];
+    for (const [color, length] of row) {
+      for (let repeat = 0; repeat < length; repeat += 1) {
+        line.push(color);
+      }
+    }
+    return line;
+  });
+}
+
+export function cropRaster(value, region) {
+  const grid = decodeGrid(value);
+  const palette = [];
+  const remap = new Map();
+  const rows = [];
+  for (let y = region.y; y < region.y + region.height; y += 1) {
+    const runs = [];
+    for (let x = region.x; x < region.x + region.width; x += 1) {
+      const source = grid[y][x];
+      if (!remap.has(source)) {
+        remap.set(source, palette.length);
+        palette.push(value.palette[source]);
+      }
+      const color = remap.get(source);
+      const last = runs[runs.length - 1];
+      if (last && last[0] === color) {
+        last[1] += 1;
+      } else {
+        runs.push([color, 1]);
+      }
+    }
+    rows.push(runs);
+  }
+  return { width: region.width, height: region.height, palette, rows };
+}
+
 function rgb(hex) {
   return [
     parseInt(hex.slice(1, 3), 16),
